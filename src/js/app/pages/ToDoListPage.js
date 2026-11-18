@@ -180,6 +180,19 @@ function showToDoList(entity_id) {
         ]
     });
 
+    function shareListItem() {
+        var EntityService = require('app/EntityService');
+        var exposed = EntityService.isPluginExposed(entity_id);
+        return {
+            title: exposed ? 'Hide from Plugins' : 'Expose to Plugins',
+            subtitle: exposed ? 'Shared with other apps' : '',
+            on_click: function(e) {
+                EntityService.togglePluginExposed(appState.ha_state_dict[entity_id] || todoList);
+                todoListMenu.item(e.sectionIndex, e.itemIndex, shareListItem());
+            }
+        };
+    }
+
     // Track the currently selected item by UID and section
     let selectedItemUid = null;
     let selectedSectionIndex = 0;
@@ -395,6 +408,10 @@ function showToDoList(entity_id) {
                 }
             });
         }
+
+        // Share the list with other apps, as any other entity can be from
+        // its own page
+        todoListMenu.item(2, actionIndex++, shareListItem());
 
         // Add "Add Item" action if microphone is available
         if (Feature.microphone(true, false) &&
