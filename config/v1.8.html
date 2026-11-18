@@ -1405,7 +1405,7 @@
 					</div>
 					<ul id="plugin-sortable" class="list-group">
 					</ul>
-					<p class="form-text" id="plugin-empty">Nothing is shared yet. Find an entity above and tap its share button, share a whole area below, or choose Expose to Plugins on the watch.</p>
+					<p class="form-text" id="plugin-empty">Nothing is shared yet. Find an entity above and tap its share button, share a whole area, calendars or to-do lists below, or choose Expose to Plugins on the watch.</p>
 					<button type="button" class="btn btn-outline-secondary btn-sm mt-2 hidden" id="plugin-clear">Stop sharing all</button>
 					<div class="status-line bridge-only" id="plugin-status" aria-live="polite">
 						<span class="status-dot"></span>
@@ -1419,6 +1419,19 @@
 					</select>
 					<ul id="plugin-area-results" class="list-group mt-2"></ul>
 					<button type="button" class="btn btn-secondary btn-sm mt-2 hidden" id="plugin-area-share-all">Share all</button>
+				</div>
+				<div class="component bridge-only hidden" id="plugin-lists">
+					<label class="form-label">Calendars and to-do lists</label>
+					<small class="form-text mb-2">Share them one by one, or all of a kind at once. Ones added to Home Assistant later are not shared until you share them too.</small>
+					<div class="form-check hidden" id="plugin-calendars-all-row">
+						<input class="form-check-input" type="checkbox" id="plugin-calendars-all">
+						<label class="form-check-label" for="plugin-calendars-all">Share all calendars</label>
+					</div>
+					<div class="form-check hidden" id="plugin-todos-all-row">
+						<input class="form-check-input" type="checkbox" id="plugin-todos-all">
+						<label class="form-check-label" for="plugin-todos-all">Share all to-do lists</label>
+					</div>
+					<ul id="plugin-list-results" class="list-group mt-2"></ul>
 				</div>
 				<div class="component">
 					<label class="form-label">Custom values</label>
@@ -1472,7 +1485,7 @@
 					<ul id="calendars-sortable" class="list-group">
 					</ul>
 					<button type="button" class="btn btn-primary btn-block" id="calendar-order-reset" style="margin-top:10px;">Reset to default order</button>
-					<small class="form-text">The default order matches Home Assistant</small>
+					<small class="form-text">The default order matches Home Assistant. To let other apps show your calendars, share them under Shared with Other Apps.</small>
 				</div>
 			</div>
 		</details>
@@ -1847,6 +1860,12 @@
 		pluginAreaSelect = $('plugin-area-select'),
 		pluginAreaResults = $('plugin-area-results'),
 		pluginAreaShareAll = $('plugin-area-share-all'),
+		pluginLists = $('plugin-lists'),
+		pluginListResults = $('plugin-list-results'),
+		pluginCalendarsAll = $('plugin-calendars-all'),
+		pluginCalendarsAllRow = $('plugin-calendars-all-row'),
+		pluginTodosAll = $('plugin-todos-all'),
+		pluginTodosAllRow = $('plugin-todos-all-row'),
 		valueSortable = $('value-sortable'),
 		valueEditor = $('value-editor'),
 		valueName = $('value-name'),
@@ -2371,6 +2390,79 @@
 		var allShared = rows.length > 0 && rows.every(function(li) { return listHas(pluginSortable, li.dataset.entityId); });
 		pluginAreaShareAll.textContent = (allShared ? 'Stop sharing all ' : 'Share all ') + rows.length;
 		show(pluginAreaShareAll, rows.length > 0);
+	}
+
+	// --- Sharing calendars and to-do lists ---
+	//
+	// Every calendar and to-do list, with a share button each and a checkbox
+	// per kind that shares or stops sharing all of them. The checkbox only
+	// covers the ones listed now: one added later is not shared by itself.
+
+	var LIST_KINDS = [
+		{ prefix: 'calendar.', all: pluginCalendarsAll, row: pluginCalendarsAllRow },
+		{ prefix: 'todo.', all: pluginTodosAll, row: pluginTodosAllRow }
+	];
+	var listsRequested = false;
+
+	function loadLists() {
+		if (listsRequested) { return; }
+		listsRequested = true;
+		Promise.all(LIST_KINDS.map(function(kind) {
+			return bridge.sendMessage('plugin', { type: 'search_entities', query: kind.prefix, limit: 100 }).then(function(reply) {
+				var results = reply && reply.ok && Array.isArray(reply.results) ? reply.results : [];
+				return results.filter(function(result) { return result.entity_id.indexOf(kind.prefix) === 0; });
+			});
+		})).then(function(found) {
+			var all = found[0].concat(found[1]);
+			if (all.length === 0) {
+				// Tried again the next time the plugin is checked
+				listsRequested = false;
+				return;
+			}
+			pluginListResults.innerHTML = '';
+			all.forEach(function(result) {
+				pluginListResults.appendChild(searchRow(result));
+			});
+			LIST_KINDS.forEach(function(kind, index) {
+				show(kind.row, found[index].length > 0);
+			});
+			show(pluginLists, true);
+			refreshSearchButtons();
+		}, function() {
+			listsRequested = false;
+		});
+	}
+
+	function listRows(prefix) {
+		return listItems(pluginListResults).filter(function(li) { return li.dataset.entityId.indexOf(prefix) === 0; });
+	}
+
+	LIST_KINDS.forEach(function(kind) {
+		kind.all.addEventListener('change', function() {
+			var share = kind.all.checked;
+			listRows(kind.prefix).forEach(function(li) {
+				var entityId = li.dataset.entityId;
+				var existing = listItems(pluginSortable).filter(function(row) { return row.dataset.entityId === entityId; })[0];
+				if (share && !existing) {
+					addPluginRow(entityId, li.dataset.friendlyName || null);
+				} else if (!share && existing) {
+					existing.remove();
+				}
+			});
+			updatePluginEmpty();
+			refreshSearchButtons();
+		});
+	});
+
+	function updateListShareAll() {
+		// Buttons can be refreshed before this part of the page has run
+		if (!LIST_KINDS) { return; }
+		LIST_KINDS.forEach(function(kind) {
+			var rows = listRows(kind.prefix);
+			var shared = rows.filter(function(li) { return listHas(pluginSortable, li.dataset.entityId); }).length;
+			kind.all.checked = rows.length > 0 && shared === rows.length;
+			kind.all.indeterminate = shared > 0 && shared < rows.length;
+		});
 	}
 
 	// --- Custom values (the plugin's home/value) ---
@@ -3421,7 +3513,7 @@
 
 	// The buttons on each result show whether it is already in a list
 	function refreshSearchButtons() {
-		listItems(entitySearchResults).concat(listItems(pluginAreaResults)).forEach(function(li) {
+		listItems(entitySearchResults).concat(listItems(pluginAreaResults), listItems(pluginListResults)).forEach(function(li) {
 			var entityId = li.dataset.entityId;
 			var favorite = li.querySelector('.search-favorite');
 			var pin = li.querySelector('.search-pin');
@@ -3446,6 +3538,7 @@
 			share.title = share.getAttribute('aria-label');
 		});
 		updateAreaShareAll();
+		updateListShareAll();
 	}
 
 	function runSearch(query) {
@@ -3660,8 +3753,9 @@
 	// ===== Bridge: the plugin ==============================================
 	//
 	// The page can also talk to the plugin in the same pbw, once the phone says
-	// it is running. It is only there on phones with plugins turned on, so
-	// nothing here is required for the page to work.
+	// it is running. It is only there on Pebble app 2.0 and newer (or with the
+	// preview turned on before that), so nothing here is required for the page
+	// to work.
 
 	var pluginReady = false;
 
@@ -3674,6 +3768,7 @@
 		bridge.sendMessage('plugin', { type: 'status' }).then(function(reply) {
 			if (reply && reply.ok) {
 				loadAreas();
+				loadLists();
 				setPluginStatus('connected', 'The plugin can reach Home Assistant. ' +
 					reply.shared + (reply.shared === 1 ? ' entity' : ' entities') + ' shared, plus ' +
 					reply.weather + ' weather' + (reply.values
@@ -3708,7 +3803,7 @@
 			applyStatus(data.status);
 		});
 
-		setPluginStatus('', 'Plugins are not turned on in the Pebble app, so other apps cannot see these yet.');
+		setPluginStatus('', 'The plugin is not running, so other apps cannot see these yet. It needs the Pebble app 2.0 or newer, or Plugins / permissions preview turned on in older versions.');
 		bridge.addEventListener('ready', function(e) {
 			if (e.target !== 'plugin' || pluginReady) { return; }
 			pluginReady = true;

@@ -145,8 +145,12 @@ show.
   what other apps can do with it. Drag them into the order you like:
   complications show entities by their place in this list.
 
-Calendars and to-do lists are shared the same way. Other apps can then show
-your upcoming events and add items to your lists.
+Calendars and to-do lists can be shared one by one or all at once: under
+**Calendars and to-do lists** on the settings page, tap a list's share
+button, or tick **Share all calendars** or **Share all to-do lists**. On the
+watch, open a single calendar or a to-do list and choose **Expose to
+Plugins**. Other apps can then show your upcoming events and add items to
+your lists.
 
 ### Custom values
 
