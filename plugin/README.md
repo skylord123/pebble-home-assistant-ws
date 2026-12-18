@@ -487,7 +487,7 @@ own place.
 | `temperature`, `feels_like`, `high`, `low` | shortText, longText, numericValue | The text follows the wearer's °C or °F in the Pebble app; `numericValue` stays in Home Assistant's unit, which it names. |
 | `condition` | shortText, longText, icon, image | Such as `Partly cloudy`. The pictures only with `iconPixelSize`: `icon` is black on transparent, `image` white on a disc coloured for the weather. |
 | `condition_code` | longText | `sun`, `partly_cloudy`, `cloudy`, `light_rain`, `heavy_rain`, `light_snow`, `rain_and_snow` or `unknown`. |
-| `uv_index` | numericValue (0 to 11), shortText | |
+| `uv_index` | numericValue (0 to 11), shortText | The UV index now: the entity's own, or else this hour's forecast. |
 | `precipitation` | numericValue (`%`, 0 to 100), shortText | The chance of rain today. |
 | `humidity` | numericValue (`%`, 0 to 100), shortText | |
 | `wind_speed` | numericValue, shortText | The text in the wearer's unit. |

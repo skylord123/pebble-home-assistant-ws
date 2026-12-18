@@ -320,6 +320,37 @@ test('hourly rain comes as a chance and an amount in mm, when the forecast has t
     assert.deepEqual(Object.keys(dryProps).filter((name) => wanted.includes(name)), []);
 });
 
+test('uv_index is the UV now: the entity\'s own, else this hour\'s forecast, never the day\'s peak', async () => {
+    const hour = 3600 * 1000;
+    function make(attrs) {
+        const h = harness.create();
+        const thisHour = Math.floor(h.now() / hour) * hour;
+        h.states([{ entity_id: 'weather.home', state: 'sunny', attributes: Object.assign({
+            friendly_name: 'Home', temperature: 20, temperature_unit: '°C', supported_features: 3 }, attrs) }]);
+        h.settings({ plugin_weather_entities: ['weather.home'] });
+        h.forecasts('weather.home', {
+            daily: [{ datetime: new Date(thisHour).toISOString(), condition: 'sunny', temperature: 25, uv_index: 9 }],
+            hourly: [
+                { datetime: new Date(thisHour).toISOString(), condition: 'sunny', temperature: 20, uv_index: 3 },
+                { datetime: new Date(thisHour + hour).toISOString(), condition: 'sunny', temperature: 21, uv_index: 5 }
+            ]
+        });
+        return h;
+    }
+    async function uvOf(h) {
+        const answer = await h.source('weather', 'location', { properties: ['uv_index'] });
+        const uv = answer.data.instances[0].properties.uv_index;
+        return uv ? uv.numericValue.value : null;
+    }
+
+    const own = make({ uv_index: 4.2 });
+    assert.equal(await uvOf(own), 4.2);
+    // The entity's own needs no forecast
+    assert.equal(own.ha.serviceCalls().length, 0);
+
+    assert.equal(await uvOf(make({})), 3);
+});
+
 test('the wearer\'s weather locations near the home come first, far ones not at all', async () => {
     const h = harness.create({ phone: { locations: [
         { id: 'near', name: 'Boulder', latitude: 40.02, longitude: -105.05 },

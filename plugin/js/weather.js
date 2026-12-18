@@ -555,8 +555,9 @@ function locationInstance(entity, days, hourly, request, place) {
         props.condition.image = icons.shape('image', entity.state, pixelSize, false);
     }
 
-    var uv = typeof attrs.uv_index === 'number' ? attrs.uv_index
-        : (today && typeof today.uv_index === 'number' ? today.uv_index : null);
+    // The UV index now, as the phone's own source gives it: the entity's,
+    // else this hour's forecast, never the day's peak
+    var uv = typeof attrs.uv_index === 'number' ? attrs.uv_index : hourUv(hourly);
     if (uv !== null) {
         props.uv_index = {
             numericValue: S.numeric(uv, null, 0, 11),
@@ -609,12 +610,26 @@ function locationInstance(entity, days, hourly, request, place) {
 }
 
 /**
+ * The forecast UV index for the hour it is now, or null. Some providers only
+ * forecast from the next whole hour, which stands in for this one.
+ */
+function hourUv(hourly) {
+    var now = Date.now();
+    var hour = HOUR_S * 1000;
+    var found = (hourly || []).filter(function(entry) {
+        var at = Date.parse(entry.datetime);
+        return at + hour > now && at < now + hour && typeof entry.uv_index === 'number';
+    })[0];
+    return found ? found.uv_index : null;
+}
+
+/**
  * `weather/location`: one instance per weather entity. Forecasts cost a
  * service call per entity, so each kind is only fetched when something the
  * caller asked for comes from it.
  */
 function location(conn, ids, request) {
-    var needDaily = wants(request, ['high', 'low', 'uv_index', 'precipitation', 'daily_']);
+    var needDaily = wants(request, ['high', 'low', 'precipitation', 'daily_']);
     var needHourly = wants(request, ['hourly_']);
     var places = [];
     return Promise.all([readWearerUnits(), nearbyPlaces(conn)]).then(function(found) {
@@ -626,6 +641,10 @@ function location(conn, ids, request) {
         return ha.getStates(conn, ids);
     }).then(function(states) {
         var present = ids.filter(function(id) { return states[id]; });
+        // An entity without a UV index of its own takes this hour's forecast
+        if (wants(request, ['uv_index']) && present.some(function(id) {
+            return typeof (states[id].attributes || {}).uv_index !== 'number';
+        })) { needHourly = true; }
         // Faces show the first instance, so the home's own weather goes first
         var home = present.indexOf('weather.home');
         if (home > 0) { present.unshift(present.splice(home, 1)[0]); }
