@@ -374,6 +374,9 @@ function series(startS, stepS, shapes) {
     return { series: shapes };
 }
 
+/** Home Assistant's precipitation units, in millimetres; the watch takes mm */
+var MM_PER = { mm: 1, cm: 10, 'in': 25.4 };
+
 function pluck(list, key) {
     return list.map(function(entry) {
         return entry && typeof entry[key] === 'number' ? entry[key] : null;
@@ -417,18 +420,33 @@ function conditionSeries(startS, stepS, list, pixelSize) {
  * phone's own source gives them. Home Assistant only forecasts from now on,
  * so the hours already gone are null.
  */
-function hourlySeries(hourly, unit, pixelSize) {
+function hourlySeries(hourly, unit, precipitationUnit, pixelSize) {
     var startS = Math.floor(localMidnight(Date.now()) / 1000);
     var hours = lastFilled(slots(hourly, MAX_HOURS, function(at) {
         return Math.round((at / 1000 - startS) / HOUR_S);
     }));
     if (hours.length === 0) { return {}; }
     var condition = conditionSeries(startS, HOUR_S, hours, pixelSize);
-    return {
+    var out = {
         hourly_temperature: temperatureSeries(startS, HOUR_S, pluck(hours, 'temperature'), unit),
         hourly_condition: condition.text,
         hourly_condition_code: condition.code
     };
+    // Rain only when the forecast has it, as the phone's own source does
+    var chances = pluck(hours, 'precipitation_probability');
+    if (chances.some(isNumber)) {
+        out.hourly_precipitation = percentSeries(startS, HOUR_S, chances);
+    }
+    var toMm = MM_PER[String(precipitationUnit || 'mm').toLowerCase()];
+    var amounts = pluck(hours, 'precipitation');
+    if (toMm && amounts.some(isNumber)) {
+        var mm = amounts.map(function(v) { return v === null ? null : Math.round(v * toMm * 100) / 100; });
+        out.hourly_precipitation_amount = series(startS, HOUR_S, {
+            numericValue: { values: mm, unit: 'mm', min: 0 },
+            shortText: { values: mm.map(function(v) { return v === null ? null : Math.round(v * 10) / 10 + ' mm'; }) }
+        });
+    }
+    return out;
 }
 
 /**
@@ -444,12 +462,18 @@ function dailySeries(days, unit, midnight, pixelSize) {
         daily_low: temperatureSeries(startS, DAY_S, pluck(days, 'templow'), unit),
         daily_condition: condition.text,
         daily_condition_code: condition.code,
-        daily_precipitation: series(startS, DAY_S, {
-            numericValue: { values: chances, unit: '%', min: 0, max: 100 },
-            shortText: { values: chances.map(function(v) { return v === null ? null : Math.round(v) + '%'; }) }
-        })
+        daily_precipitation: percentSeries(startS, DAY_S, chances)
     };
 }
+
+function percentSeries(startS, stepS, values) {
+    return series(startS, stepS, {
+        numericValue: { values: values, unit: '%', min: 0, max: 100 },
+        shortText: { values: values.map(function(v) { return v === null ? null : Math.round(v) + '%'; }) }
+    });
+}
+
+function isNumber(v) { return typeof v === 'number'; }
 
 /**
  * Each daily forecast in the day it is for. That is the date written in its
@@ -569,7 +593,7 @@ function locationInstance(entity, days, hourly, request, place) {
         extra = dailySeries(days, unit, localMidnight(Date.now()), pixelSize);
     }
     if (hourly && wants(request, ['hourly_'])) {
-        var hours = hourlySeries(hourly, unit, pixelSize);
+        var hours = hourlySeries(hourly, unit, attrs.precipitation_unit, pixelSize);
         Object.keys(hours).forEach(function(name) { extra[name] = hours[name]; });
     }
     if (place) {

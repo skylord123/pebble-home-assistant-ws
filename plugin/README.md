@@ -497,6 +497,8 @@ own place.
 | `hourly_temperature` | series of numericValue, shortText | Today's and tomorrow's hours from local midnight. Hours gone by are `null`. |
 | `hourly_condition` | series of shortText, longText, icon, image | |
 | `hourly_condition_code` | series of longText | |
+| `hourly_precipitation` | series of numericValue (`%`, 0 to 100), shortText | Each hour's chance of rain. Left out when Home Assistant's forecast has none. |
+| `hourly_precipitation_amount` | series of numericValue (`mm`), shortText | Each hour's rain in millimetres, whatever unit Home Assistant uses. Left out when the forecast has none. |
 | `daily_high`, `daily_low`, `daily_precipitation` | series of numericValue, shortText | Up to 7 days from today's local midnight. |
 | `daily_condition` | series of shortText, longText, icon, image | |
 | `daily_condition_code` | series of longText | |

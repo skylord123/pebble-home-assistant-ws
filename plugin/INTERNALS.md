@@ -214,6 +214,8 @@ Notes on the weather source:
   - `hourly_temperature`, `hourly_condition`, `hourly_condition_code`: today's
     and tomorrow's hours, one an hour, from today's local midnight. Hours
     already gone are `null`, since Home Assistant only forecasts ahead;
+  - `hourly_precipitation` and `hourly_precipitation_amount` (in mm) on the
+    same grid, only when the hourly forecast has them;
   - `daily_high`, `daily_low`, `daily_condition`, `daily_condition_code`,
     `daily_precipitation`: up to 7 days, starting at today's local midnight.
 - Series are only built when the request asks for them by name in

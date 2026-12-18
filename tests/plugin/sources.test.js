@@ -286,6 +286,40 @@ test('weather/location serves the weather entities with their forecasts', async 
     assert.equal(h.ha.serviceCalls().length, 0);
 });
 
+test('hourly rain comes as a chance and an amount in mm, when the forecast has them', async () => {
+    const h = harness.create();
+    const hour = 3600 * 1000;
+    const next = Math.ceil(h.now() / hour) * hour;
+    h.states([{ entity_id: 'weather.home', state: 'rainy', attributes: {
+        friendly_name: 'Home', temperature: 60, temperature_unit: '°F', precipitation_unit: 'in', supported_features: 2 } }]);
+    h.settings({ plugin_weather_entities: ['weather.home'] });
+    h.forecasts('weather.home', { hourly: [
+        { datetime: new Date(next).toISOString(), condition: 'rainy', temperature: 60, precipitation_probability: 80, precipitation: 0.1 },
+        { datetime: new Date(next + hour).toISOString(), condition: 'cloudy', temperature: 59, precipitation_probability: 20, precipitation: 0 }
+    ] });
+    const wanted = ['hourly_precipitation', 'hourly_precipitation_amount'];
+    const props = (await h.source('weather', 'location', { properties: wanted })).data.instances[0].properties;
+    const at = (next / 1000 - props.hourly_precipitation.series.start) / 3600;
+    assert.equal(props.hourly_precipitation.series.stepSec, 3600);
+    assert.equal(props.hourly_precipitation.series.numericValue.values[at], 80);
+    assert.equal(props.hourly_precipitation.series.shortText.values[at + 1], '20%');
+    assert.equal(props.hourly_precipitation_amount.series.numericValue.unit, 'mm');
+    assert.equal(props.hourly_precipitation_amount.series.numericValue.values[at], 2.54);
+    assert.equal(props.hourly_precipitation_amount.series.shortText.values[at], '2.5 mm');
+    assert.equal(props.hourly_precipitation_amount.series.numericValue.values[at + 1], 0);
+
+    // A forecast without rain leaves both out
+    const dry = harness.create();
+    dry.states([{ entity_id: 'weather.home', state: 'sunny', attributes: {
+        friendly_name: 'Home', temperature: 60, temperature_unit: '°F', supported_features: 2 } }]);
+    dry.settings({ plugin_weather_entities: ['weather.home'] });
+    dry.forecasts('weather.home', { hourly: [
+        { datetime: new Date(next).toISOString(), condition: 'sunny', temperature: 60 }
+    ] });
+    const dryProps = (await dry.source('weather', 'location', { properties: wanted })).data.instances[0].properties;
+    assert.deepEqual(Object.keys(dryProps).filter((name) => wanted.includes(name)), []);
+});
+
 test('the wearer\'s weather locations near the home come first, far ones not at all', async () => {
     const h = harness.create({ phone: { locations: [
         { id: 'near', name: 'Boulder', latitude: 40.02, longitude: -105.05 },

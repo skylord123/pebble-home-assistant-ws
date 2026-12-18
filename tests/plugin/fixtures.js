@@ -224,6 +224,7 @@ function forecasts(now) {
             condition: i % 7 === 0 ? 'rainy' : 'partlycloudy',
             temperature: 15 + (i % 10),
             precipitation_probability: i % 7 === 0 ? 60 : 10,
+            precipitation: i % 7 === 0 ? 1.2 : 0,
             is_daytime: (i % 24) < 12
         });
     }

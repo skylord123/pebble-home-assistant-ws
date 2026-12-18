@@ -267,6 +267,8 @@
         "hourly_temperature": ["series.numericValue", "series.shortText"],
         "hourly_condition": ["series.shortText", "series.longText", "series.icon", "series.image"],
         "hourly_condition_code": ["series.longText"],
+        "hourly_precipitation": ["series.numericValue", "series.shortText"],
+        "hourly_precipitation_amount": ["series.numericValue", "series.shortText"],
         "daily_high": ["series.numericValue", "series.shortText"],
         "daily_low": ["series.numericValue", "series.shortText"],
         "daily_condition": ["series.shortText", "series.longText", "series.icon", "series.image"],
