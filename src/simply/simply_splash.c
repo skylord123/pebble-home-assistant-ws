@@ -150,12 +150,25 @@ static void prv_layer_update(Layer *layer, GContext *ctx) {
   const bool big = (w >= 200);
   const int16_t logo_size = (w < h ? w : h) * (is_round ? 34 : 40) / 100;
 
+  const int16_t title_h = big ? 32 : 28;
+  // Two lines of detail: big screens have room for the larger font
+  const int16_t body_h = big ? 44 : 34;
+
   graphics_context_set_fill_color(ctx, SPLASH_BG);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 
 #if defined(SPLASH_FANCY)
   const int16_t cx = w / 2;
-  const int16_t cy = h * (is_round ? 33 : 32) / 100;
+  int16_t cy = h * (is_round ? 33 : 32) / 100;
+  if (self->mode != SplashModeConnecting && self->body[0]) {
+    // A detail line makes the stack taller than the logo and title alone,
+    // and pushed it against the bottom edge. Lift the icon and the text with
+    // it, so the stack sits in the middle of the screen.
+    const int16_t top = cy - logo_size / 2;
+    const int16_t bottom = cy + logo_size / 2 + h * 45 / 1000 + title_h + 22 + body_h;
+    const int16_t lift = (top - (h - bottom)) / 2;
+    if (lift > 0) { cy -= lift; }
+  }
   const int16_t stroke = prv_px(4, logo_size) < 2 ? 2 : prv_px(4, logo_size);
 
   graphics_context_set_stroke_color(ctx, GColorWhite);
@@ -231,7 +244,6 @@ static void prv_layer_update(Layer *layer, GContext *ctx) {
 #endif
 
   // Text stack: title, status line, then a smaller detail line
-  const int16_t title_h = big ? 32 : 28;
 #if defined(SPLASH_FANCY)
   const int16_t title_y = cy + logo_size / 2 + h * 45 / 1000;
 #else
@@ -253,8 +265,9 @@ static void prv_layer_update(Layer *layer, GContext *ctx) {
       GRect(0, status_y, w, 24), GTextOverflowModeTrailingEllipsis,
       GTextAlignmentCenter, NULL);
 
-  graphics_draw_text(ctx, self->body, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-      GRect((w - body_w) / 2, body_y, body_w, 36), GTextOverflowModeWordWrap,
+  graphics_draw_text(ctx, self->body,
+      fonts_get_system_font(big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14),
+      GRect((w - body_w) / 2, body_y, body_w, body_h + 2), GTextOverflowModeWordWrap,
       GTextAlignmentCenter, NULL);
 }
 
@@ -363,6 +376,18 @@ static void window_disappear(Window *window) {
   app_timer_register(0, prv_destroy_later, self);
 }
 
+// Back leaves the app from the splash, as it does at launch when there is
+// nothing under it. Popping only the splash would uncover a page that JS
+// cannot serve while it waits for a connection, and that page would then
+// hold the wearer, since every button on it waits for JS.
+static void prv_back_click(ClickRecognizerRef recognizer, void *context) {
+  window_stack_pop_all(false);
+}
+
+static void prv_click_config_provider(void *context) {
+  window_single_click_subscribe(BUTTON_ID_BACK, prv_back_click);
+}
+
 SimplySplash *simply_splash_create(Simply *simply) {
   SimplySplash *self = malloc(sizeof(*self));
   *self = (SimplySplash) { .simply = simply };
@@ -378,6 +403,7 @@ SimplySplash *simply_splash_create(Simply *simply) {
     .appear = window_appear,
     .disappear = window_disappear,
   });
+  window_set_click_config_provider(self->window, prv_click_config_provider);
 
   return self;
 }
@@ -387,9 +413,45 @@ void simply_splash_destroy(SimplySplash *self) {
 
   window_destroy(self->window);
 
-  self->simply->splash = NULL;
+  // A splash shown again while this one was on its way out is a new one
+  if (self->simply->splash == self) {
+    self->simply->splash = NULL;
+  }
 
   free(self);
+}
+
+// Whether JS has the splash up for reasons of its own, such as waiting for
+// Home Assistant, as opposed to the watch putting it up for a lost phone
+static bool s_js_wants_splash = true;
+
+//! The splash to put on screen: the current one, or a new one when the
+//! current one has already left and is only waiting to be destroyed
+static SimplySplash *prv_ensure(Simply *simply) {
+  if (simply->splash && simply->splash->destroying) {
+    simply->splash = NULL;
+  }
+  if (!simply->splash) {
+    simply->splash = simply_splash_create(simply);
+  }
+  if (!window_stack_contains_window(simply->splash->window)) {
+    window_stack_push(simply->splash->window, false);
+  }
+  return simply->splash;
+}
+
+static void prv_set_mode(SimplySplash *self, uint8_t mode) {
+  self->mode = mode;
+#if defined(SPLASH_FANCY)
+  if (self->mode == SplashModeConnecting) {
+    if (!self->timer) {
+      self->timer = app_timer_register(PULSE_TICK_MS, prv_timer_callback, self);
+    }
+  } else {
+    prv_stop_timer(self);
+  }
+#endif
+  layer_mark_dirty(window_get_root_layer(self->window));
 }
 
 //! Copy a string out of a packet, reading no further than the packet's end
@@ -421,14 +483,11 @@ bool simply_splash_is_covering(Simply *simply) {
 bool simply_splash_handle_packet(Simply *simply, Packet *packet) {
   switch (packet->type) {
     case CommandSplashShow:
-      if (!simply->splash) {
-        simply->splash = simply_splash_create(simply);
-      }
-      if (!window_stack_contains_window(simply->splash->window)) {
-        window_stack_push(simply->splash->window, false);
-      }
+      s_js_wants_splash = true;
+      prv_ensure(simply);
       return true;
     case CommandSplashHide:
+      s_js_wants_splash = false;
       if (simply->splash) {
         // disappear tears the splash down
         window_stack_remove(simply->splash->window, false);
@@ -439,20 +498,39 @@ bool simply_splash_handle_packet(Simply *simply, Packet *packet) {
       return true;
     case CommandSplashMode:
       if (simply->splash) {
-        SimplySplash *self = simply->splash;
-        self->mode = ((SplashModePacket *)packet)->mode;
-#if defined(SPLASH_FANCY)
-        if (self->mode == SplashModeConnecting) {
-          if (!self->timer) {
-            self->timer = app_timer_register(PULSE_TICK_MS, prv_timer_callback, self);
-          }
-        } else {
-          prv_stop_timer(self);
-        }
-#endif
-        layer_mark_dirty(window_get_root_layer(self->window));
+        prv_set_mode(simply->splash, ((SplashModePacket *)packet)->mode);
       }
       return true;
   }
   return false;
+}
+
+//! Put the watch's own words on the splash. They are all short enough to fit.
+static void prv_say(SimplySplash *self, const char *status, const char *body, uint8_t mode) {
+  strcpy(self->status, status);
+  strcpy(self->body, body);
+  prv_set_mode(self, mode);
+}
+
+void simply_splash_show_phone_lost(Simply *simply, bool reconnected) {
+  SimplySplash *self = prv_ensure(simply);
+  strcpy(self->title, "Home Assistant");
+  if (reconnected) {
+    prv_say(self, "Reconnecting", "", SplashModeConnecting);
+  } else {
+    prv_say(self, "Phone disconnected", "Waiting for the Pebble app", SplashModeError);
+  }
+}
+
+void simply_splash_phone_back(Simply *simply) {
+  SimplySplash *self = simply->splash;
+  if (!self || self->destroying) { return; }
+  if (s_js_wants_splash) {
+    // What JS last said is lost under the watch's own words, and JS will
+    // only say more when something changes
+    prv_say(self, "Reconnecting", "", SplashModeConnecting);
+  } else {
+    // Revealing the page asks JS to draw it again
+    window_stack_remove(self->window, false);
+  }
 }

@@ -26,6 +26,7 @@ var AppState = require('app/AppState');
 var Constants = require('app/Constants');
 var TimelineLaunch = require('app/TimelineLaunch');
 var DateTimeEditorPage = require('app/pages/DateTimeEditorPage');
+var NavRoute = require('app/NavRoute');
 var helpers = require('app/helpers');
 
 // Width reserved by the action bar on the event detail page
@@ -404,6 +405,24 @@ function showCalendarEvents(title, entityIds) {
         }]
     });
 
+    // A single calendar can be shared with other apps from here, as any
+    // other entity can from its own page
+    var shareId = entityIds.length === 1 ? entityIds[0] : null;
+    function shareItem() {
+        var EntityService = require('app/EntityService');
+        var exposed = EntityService.isPluginExposed(shareId);
+        return {
+            title: exposed ? 'Hide from Plugins' : 'Expose to Plugins',
+            subtitle: exposed ? 'Shared with other apps' : '',
+            on_click: function(e) {
+                var entity = AppState.getInstance().ha_state_dict[shareId] ||
+                    { entity_id: shareId, attributes: { friendly_name: title } };
+                EntityService.togglePluginExposed(entity);
+                eventsMenu.item(e.sectionIndex, e.itemIndex, shareItem());
+            }
+        };
+    }
+
     // In the aggregated view with several writable calendars, ask which
     // calendar the new event belongs to first
     function startCreateEvent() {
@@ -458,17 +477,24 @@ function showCalendarEvents(title, entityIds) {
 
     function renderEvents(events) {
         var firstDaySection = 0;
+        var header = [];
         if (createableIds.length) {
-            eventsMenu.section(0, { title: title });
-            eventsMenu.items(0, [{
+            header.push({
                 title: '+ Add Event',
                 on_click: startCreateEvent
-            }]);
+            });
+        }
+        if (shareId) {
+            header.push(shareItem());
+        }
+        if (header.length) {
+            eventsMenu.section(0, { title: title });
+            eventsMenu.items(0, header);
             firstDaySection = 1;
         }
 
         if (events.length === 0) {
-            eventsMenu.section(firstDaySection, { title: createableIds.length ? '' : title });
+            eventsMenu.section(firstDaySection, { title: header.length ? '' : title });
             eventsMenu.items(firstDaySection, [{
                 title: 'No upcoming events',
                 subtitle: 'Next ' + EVENT_WINDOW_DAYS + ' days'
@@ -1036,6 +1062,9 @@ function showCalendarEventByLaunchCode(launchCode) {
         helpers.log_message('Timeline launch: failed to fetch events');
     });
 }
+
+showCalendarList = NavRoute.wrap('calendars', showCalendarList);
+showCalendarEvents = NavRoute.wrap('calendarEvents', showCalendarEvents);
 
 module.exports.showCalendarList = showCalendarList;
 module.exports.showCalendarEvents = showCalendarEvents;
